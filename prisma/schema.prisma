@@ -1,0 +1,135 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ORGANIZER
+  REP
+  DOOR_STAFF
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+enum TicketStatus {
+  VALID
+  CHECKED_IN
+  VOID
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(ORGANIZER)
+  createdAt    DateTime @default(now())
+
+  checkedInTickets Ticket[] @relation("CheckedInBy")
+}
+
+model Event {
+  id        String      @id @default(cuid())
+  name      String
+  slug      String      @unique
+  venueName String
+  city      String
+  startsAt  DateTime
+  status    EventStatus @default(DRAFT)
+  createdAt DateTime    @default(now())
+
+  ticketTypes TicketType[]
+  orders      Order[]
+
+  @@index([status])
+}
+
+model TicketType {
+  id            String @id @default(cuid())
+  eventId       String
+  name          String
+  priceKobo     Int
+  quantityTotal Int
+  quantitySold  Int    @default(0)
+
+  event      Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+  tickets    Ticket[]
+
+  @@index([eventId])
+}
+
+model Rep {
+  id            String   @id @default(cuid())
+  name          String
+  code          String   @unique
+  commissionPct Float
+  createdAt     DateTime @default(now())
+
+  orders Order[]
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  eventId    String
+  repId      String?
+  buyerName  String
+  buyerPhone String
+  totalKobo  Int
+  status     OrderStatus @default(PENDING)
+  createdAt  DateTime    @default(now())
+
+  event Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rep   Rep?        @relation(fields: [repId], references: [id], onDelete: SetNull)
+  items OrderItem[]
+  tickets Ticket[]
+
+  @@index([eventId])
+  @@index([repId])
+  @@index([status])
+}
+
+model OrderItem {
+  id            String @id @default(cuid())
+  orderId       String
+  ticketTypeId  String
+  quantity      Int
+  unitPriceKobo Int
+
+  order      Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  ticketType TicketType @relation(fields: [ticketTypeId], references: [id])
+
+  @@index([orderId])
+  @@index([ticketTypeId])
+}
+
+model Ticket {
+  id            String       @id @default(cuid())
+  orderId       String
+  ticketTypeId  String
+  code          String       @unique
+  status        TicketStatus @default(VALID)
+  checkedInAt   DateTime?
+  checkedInById String?
+
+  order        Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  ticketType   TicketType @relation(fields: [ticketTypeId], references: [id])
+  checkedInBy  User?      @relation("CheckedInBy", fields: [checkedInById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([ticketTypeId])
+  @@index([status])
+}
