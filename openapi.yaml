@@ -1,0 +1,488 @@
+openapi: 3.0.3
+info:
+  title: Gatekeeper API
+  version: 1.0.0
+  description: >
+    Events ticketing and door check-in API for Africa's nightlife and dining
+    scene. Organizers create events with ticket tiers; reps (promoters) drive
+    sales and earn commission; buyers receive tamper-proof signed tickets; door
+    staff check guests in idempotently.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:4000
+    description: Local development
+
+tags:
+  - name: Auth
+  - name: Events
+  - name: Reps
+  - name: Orders
+  - name: Check-in
+  - name: Analytics
+
+paths:
+  /api/health:
+    get:
+      tags: [Auth]
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: gatekeeper }
+                  time: { type: string, format: date-time }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register an organizer account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResult' } } } }
+        '409': { description: Email already registered, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and receive a JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResult' } } } }
+        '401': { description: Invalid credentials, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/events:
+    get:
+      tags: [Events]
+      summary: List events (public)
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: '#/components/schemas/Event' }
+    post:
+      tags: [Events]
+      summary: Create an event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEvent' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Event' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/events/{id}:
+    get:
+      tags: [Events]
+      summary: Get one event with its tiers (public)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Event' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Events]
+      summary: Change event status (publish / close)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [DRAFT, PUBLISHED, CLOSED] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Event' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/events/{id}/ticket-types:
+    post:
+      tags: [Events]
+      summary: Add a ticket tier to an event
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, priceKobo, quantityTotal]
+              properties:
+                name: { type: string }
+                priceKobo: { type: integer, minimum: 0 }
+                quantityTotal: { type: integer, minimum: 1 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/TicketType' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Event is closed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/events/{id}/analytics:
+    get:
+      tags: [Analytics]
+      summary: Sales analytics for an event (public read model)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Analytics' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/events/{id}/reps/leaderboard:
+    get:
+      tags: [Analytics]
+      summary: Rep sales leaderboard with commission, ranked
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Leaderboard' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/reps:
+    get:
+      tags: [Reps]
+      summary: List reps
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reps: { type: array, items: { $ref: '#/components/schemas/Rep' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Reps]
+      summary: Create a rep (promoter)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, commissionPct]
+              properties:
+                name: { type: string }
+                code: { type: string, description: Optional vanity code; auto-generated if omitted }
+                commissionPct: { type: number, minimum: 0, maximum: 100 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Rep' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: Code taken, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/orders:
+    post:
+      tags: [Orders]
+      summary: Place an order (public buyer checkout)
+      security: []
+      description: >
+        Validates the event is PUBLISHED, checks inventory per tier (409 on
+        oversell), computes the total, and creates a PENDING order. No tickets
+        are issued until the order is paid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrder' }
+      responses:
+        '201': { description: Order placed (PENDING), content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Oversell or event not on sale, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Get an order with items and tickets (public)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/orders/{id}/pay:
+    post:
+      tags: [Orders]
+      summary: Confirm payment, issue signed tickets
+      security: []
+      description: >
+        Marks the order PAID, atomically claims inventory, and issues one signed
+        ticket per seat. Idempotent: paying an already-paid order returns its
+        existing tickets. In production a payment-provider (e.g. Paystack)
+        webhook calls this after a successful charge.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Paid, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentResult' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Refunded or sold out during payment, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /api/checkin:
+    post:
+      tags: [Check-in]
+      summary: Check a guest in at the door (DOOR_STAFF)
+      description: >
+        Verifies the ticket code's HMAC signature offline, then applies an
+        idempotent state transition. 200 ADMITTED on first valid scan, 409
+        ALREADY_CHECKED_IN on a repeat, 422 for void/invalid/forged codes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200': { description: Admitted, content: { application/json: { schema: { $ref: '#/components/schemas/CheckInResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Already checked in, content: { application/json: { schema: { $ref: '#/components/schemas/CheckInResult' } } } }
+        '422': { description: Invalid, void, or forged code, content: { application/json: { schema: { $ref: '#/components/schemas/CheckInResult' } } } }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  security:
+    - bearerAuth: []
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid token
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: Wrong role for this action
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Resource not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    BadRequest:
+      description: Validation failed
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: {}
+    AuthResult:
+      type: object
+      properties:
+        token: { type: string }
+        user:
+          type: object
+          properties:
+            id: { type: string }
+            email: { type: string }
+            role: { type: string, enum: [ORGANIZER, REP, DOOR_STAFF] }
+    CreateEvent:
+      type: object
+      required: [name, venueName, city, startsAt]
+      properties:
+        name: { type: string }
+        venueName: { type: string }
+        city: { type: string }
+        startsAt: { type: string, format: date-time }
+        slug: { type: string, description: Optional kebab-case slug }
+    Event:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        venueName: { type: string }
+        city: { type: string }
+        startsAt: { type: string, format: date-time }
+        status: { type: string, enum: [DRAFT, PUBLISHED, CLOSED] }
+        createdAt: { type: string, format: date-time }
+        ticketTypes:
+          type: array
+          items: { $ref: '#/components/schemas/TicketType' }
+    TicketType:
+      type: object
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        name: { type: string }
+        priceKobo: { type: integer }
+        quantityTotal: { type: integer }
+        quantitySold: { type: integer }
+    Rep:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string }
+        commissionPct: { type: number }
+        createdAt: { type: string, format: date-time }
+    CreateOrder:
+      type: object
+      required: [eventId, buyerName, buyerPhone, items]
+      properties:
+        eventId: { type: string }
+        buyerName: { type: string }
+        buyerPhone: { type: string }
+        repCode: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [ticketTypeId, quantity]
+            properties:
+              ticketTypeId: { type: string }
+              quantity: { type: integer, minimum: 1 }
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        repId: { type: string, nullable: true }
+        buyerName: { type: string }
+        buyerPhone: { type: string }
+        totalKobo: { type: integer }
+        status: { type: string, enum: [PENDING, PAID, REFUNDED] }
+        createdAt: { type: string, format: date-time }
+    PaymentResult:
+      type: object
+      properties:
+        order:
+          type: object
+          properties:
+            id: { type: string }
+            status: { type: string }
+            totalKobo: { type: integer }
+        alreadyPaid: { type: boolean }
+        tickets:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              code: { type: string, description: Signed QR payload }
+              ticketTypeId: { type: string }
+              status: { type: string, enum: [VALID, CHECKED_IN, VOID] }
+    CheckInResult:
+      type: object
+      properties:
+        outcome: { type: string, enum: [ADMITTED, ALREADY_CHECKED_IN, REJECTED_VOID] }
+        ticket:
+          type: object
+          properties:
+            id: { type: string }
+            status: { type: string }
+            checkedInAt: { type: string, format: date-time, nullable: true }
+            tierName: { type: string }
+        buyer:
+          type: object
+          properties:
+            name: { type: string }
+            phone: { type: string }
+        event:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+    Analytics:
+      type: object
+      properties:
+        eventId: { type: string }
+        name: { type: string }
+        status: { type: string }
+        revenue:
+          type: object
+          properties:
+            grossKobo: { type: integer }
+            paidOrders: { type: integer }
+            pendingOrders: { type: integer }
+        tickets:
+          type: object
+          properties:
+            issued: { type: integer }
+            checkedIn: { type: integer }
+            checkInRatePct: { type: number }
+        tiers:
+          type: array
+          items:
+            type: object
+            properties:
+              ticketTypeId: { type: string }
+              name: { type: string }
+              priceKobo: { type: integer }
+              quantityTotal: { type: integer }
+              quantitySold: { type: integer }
+              sellThroughPct: { type: number }
+    Leaderboard:
+      type: object
+      properties:
+        eventId: { type: string }
+        leaderboard:
+          type: array
+          items:
+            type: object
+            properties:
+              rank: { type: integer }
+              repId: { type: string }
+              name: { type: string }
+              commissionPct: { type: number }
+              orderCount: { type: integer }
+              ticketCount: { type: integer }
+              grossKobo: { type: integer }
+              commissionKobo: { type: integer }
+
+security:
+  - bearerAuth: []
